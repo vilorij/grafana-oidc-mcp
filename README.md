@@ -1,16 +1,42 @@
 # grafana-oidc-mcp
 
-An MCP server that lets a coding agent read your **self-hosted Grafana as you**: metrics, logs, dashboards and alerts,
-with your own login and your own role.
+**Grafana MCP server with SSO login for self-hosted Grafana.** Your coding agent (Claude Code, Codex, Cursor, VS Code,
+Gemini CLI) reads metrics, logs, dashboards and alerts **as you**: you sign in once in the browser through your OIDC
+provider, such as Keycloak, and Grafana applies your own role. No service account tokens to create, share or rotate.
 
-- **No service accounts and no shared tokens.** You sign in through your OIDC provider (Keycloak, for example) in your
-  normal browser, so passkeys and password managers work. Grafana checks the token itself.
-- **Works with a stateless Grafana.** Nothing has to be stored in Grafana's database.
-- **Read-only.** The tools only read, and there is no tool for arbitrary API calls.
-- **No dependencies.** About 800 lines of plain JavaScript on Node.js 22 or newer, no build step.
-- **Also for curl.** `grafana-oidc-mcp token` prints a fresh token.
+## The problem it solves
 
-Grafana Cloud has its own MCP server with a browser login. This one is for the Grafana you run yourself.
+Connecting an agent to a Grafana you host yourself usually needs a service account token. That is awkward when:
+
+- **Only admins can create one.** Editors and Viewers cannot, and Grafana has no personal access tokens.
+- **The token is not the person.** It has its own role, often shared by a team, and lives until someone remembers to
+  revoke it.
+- **Your Grafana is stateless.** Without a persistent database (`emptyDir` in Kubernetes, everything provisioned from
+  git), service accounts and their tokens disappear at every restart.
+- **You already have SSO.** People log in to Grafana through Keycloak or another provider, but their agent cannot.
+
+Here the agent logs in the way people do:
+
+```
+agent ── stdio ── grafana-oidc-mcp ── your token (JWT) ──> Grafana checks it with the provider's public keys
+                        │
+                        └── browser login (OAuth 2.0 code + PKCE) ──> Keycloak or another OIDC provider
+```
+
+- **Your normal browser**, so passkeys and password managers work.
+- **Short-lived tokens**, renewed while the provider's session lives. Remove someone's role there and access ends.
+- **Nothing to run on a server.** It is a local process, started by the agent. Grafana needs a few lines of settings.
+- **Read-only tools** and **no dependencies**: about 800 lines of plain JavaScript on Node.js 22 or newer.
+- **Also for curl and scripts**: `grafana-oidc-mcp token` prints a fresh token.
+
+### Is it for you?
+
+| You have | Use |
+|---|---|
+| Self-hosted Grafana and an OIDC provider that issues JWTs | **this project** |
+| Grafana Cloud | [Grafana's hosted MCP server](https://grafana.com/docs/grafana-cloud/ai-tools/mcp-servers/cloud-mcp/), it has a browser login |
+| No OIDC provider, or a service account token is fine | the official [mcp-grafana](https://github.com/grafana/mcp-grafana), with many more tools |
+| One shared MCP server for a whole team | the official mcp-grafana [behind an OAuth proxy](https://github.com/grafana/mcp-grafana/blob/main/docs/sources/configure/command-line-flags.md) |
 
 ## Connect your agent
 
@@ -33,7 +59,7 @@ claude mcp add grafana --scope user \
   --env GRAFANA_URL=https://grafana.example.com \
   --env OIDC_ISSUER=https://sso.example.com/realms/main \
   --env OIDC_CLIENT_ID=grafana-cli \
-  -- npx -y grafana-oidc-mcp
+  -- npx -y github:vilorij/grafana-oidc-mcp
 ```
 
 To share it with a team, commit the [JSON below](#claude-desktop-cursor-vs-code-gemini-cli-and-others) as `.mcp.json`
@@ -46,7 +72,7 @@ In `~/.codex/config.toml`:
 ```toml
 [mcp_servers.grafana]
 command = "npx"
-args = ["-y", "grafana-oidc-mcp"]
+args = ["-y", "github:vilorij/grafana-oidc-mcp"]
 startup_timeout_sec = 30
 tool_timeout_sec = 200 # the default of 60 is short for the first login
 
@@ -66,7 +92,7 @@ Most clients take the same JSON:
     "grafana": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "grafana-oidc-mcp"],
+      "args": ["-y", "github:vilorij/grafana-oidc-mcp"],
       "env": {
         "GRAFANA_URL": "https://grafana.example.com",
         "OIDC_ISSUER": "https://sso.example.com/realms/main",
@@ -99,7 +125,7 @@ In `opencode.json`:
     "servers": {
       "grafana": {
         "type": "local",
-        "command": ["npx", "-y", "grafana-oidc-mcp"],
+        "command": ["npx", "-y", "github:vilorij/grafana-oidc-mcp"],
         "environment": {
           "GRAFANA_URL": "https://grafana.example.com",
           "OIDC_ISSUER": "https://sso.example.com/realms/main",
@@ -120,7 +146,7 @@ In `settings.json`:
   "context_servers": {
     "grafana": {
       "command": "npx",
-      "args": ["-y", "grafana-oidc-mcp"],
+      "args": ["-y", "github:vilorij/grafana-oidc-mcp"],
       "env": {
         "GRAFANA_URL": "https://grafana.example.com",
         "OIDC_ISSUER": "https://sso.example.com/realms/main",
@@ -130,6 +156,12 @@ In `settings.json`:
   }
 }
 ```
+
+### What to ask
+
+- "Which alerts are firing in Grafana, and since when?"
+- "Find errors in the logs of the `api` app for the last 2 hours and group them by cause."
+- "Take the queries of the API dashboard and check whether latency grew after 14:00."
 
 ## Tools
 
@@ -152,10 +184,12 @@ Alertmanager. Loki is not supported yet; log backends are one small object each 
 Set the same three variables in your shell, then:
 
 ```sh
-npx grafana-oidc-mcp login                           # sign in and show who you are
-npx grafana-oidc-mcp get '/api/search?query=api'     # GET any Grafana API path
-curl -H "X-JWT-Assertion: $(npx grafana-oidc-mcp token)" "$GRAFANA_URL/api/user"
-npx grafana-oidc-mcp logout                          # forget the tokens
+npm install -g github:vilorij/grafana-oidc-mcp
+
+grafana-oidc-mcp login                           # sign in and show who you are
+grafana-oidc-mcp get '/api/search?query=api'     # GET any Grafana API path
+curl -H "X-JWT-Assertion: $(grafana-oidc-mcp token)" "$GRAFANA_URL/api/user"
+grafana-oidc-mcp logout                          # forget the tokens
 ```
 
 `token` prints your token with your full Grafana role, so it can also write whatever your role allows.
@@ -215,6 +249,17 @@ Three things matter here:
 
 A private certificate authority: set Node's own `NODE_EXTRA_CA_CERTS`.
 
+## Troubleshooting
+
+| What you see | Likely cause |
+|---|---|
+| The browser says you have no access, then "nobody signed in within 3 minutes" | Your provider refused you: check your role |
+| `invalid redirect_uri` in the browser | The client lacks `http://127.0.0.1/callback` |
+| `HTTP 401: Failed to verify JWT` | `iss` or `aud` in the token differs from `expect_claims`, or `[auth.jwt]` is off |
+| `HTTP 403` right after the login | `role_attribute_path` found no role in the token |
+| "unable to create user" when logging in to Grafana in the browser | See `oauth_allow_insecure_email_lookup` above |
+| `no connection to ...` | VPN, or a private certificate authority (`NODE_EXTRA_CA_CERTS`) |
+
 ## Security
 
 - Tokens are kept in `~/.local/state/grafana-oidc-mcp`, in files only you can read (mode 0600). On Windows the
@@ -227,7 +272,8 @@ A private certificate authority: set Node's own `NODE_EXTRA_CA_CERTS`.
 ## Status
 
 Tested against Keycloak 26.8 and Grafana 13.3 on macOS. Other OIDC providers should work but have not been tried:
-reports are welcome.
+[reports are welcome](https://github.com/vilorij/grafana-oidc-mcp/issues). Providers that demand a client secret from desktop
+apps, such as Google, are not supported.
 
 ```sh
 npm test
@@ -235,4 +281,4 @@ npm test
 
 ## License
 
-[MIT](LICENSE)
+[Apache 2.0](LICENSE). Not affiliated with Grafana Labs.
