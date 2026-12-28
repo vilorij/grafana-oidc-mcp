@@ -1,0 +1,14 @@
+{
+  "name": "grafana-oidc-mcp",
+  "version": "0.1.0",
+  "description": "Read-only MCP server for self-hosted Grafana that signs you in through your own OIDC provider. No service accounts, no dependencies.",
+  "keywords": ["mcp", "model-context-protocol", "grafana", "oidc", "keycloak", "sso", "victoriametrics", "victorialogs", "prometheus"],
+  "license": "MIT",
+  "author": "vilorij",
+  "repository": { "type": "git", "url": "git+https://github.com/vilorij/grafana-oidc-mcp.git" },
+  "type": "module",
+  "bin": { "grafana-oidc-mcp": "src/cli.js" },
+  "files": ["src"],
+  "engines": { "node": ">=22" },
+  "scripts": { "test": "node --test" }
+}
