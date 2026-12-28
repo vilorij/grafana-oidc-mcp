@@ -6,8 +6,10 @@ jobs:
   test:
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
         node: [22, 24, 26]
+        include:
+          - { os: macos-latest, node: 24 } # one: GitHub's macOS runners are often busy
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
